@@ -20,6 +20,7 @@
 #include "logger.h"
 #include "meshlink_internal.h"
 #include "event.h"
+#include "local_network.h"
 #include "net.h"
 #include "net_upgrade.h"
 #include "netutl.h"
@@ -1263,8 +1264,69 @@ bool path_best_local_meta(const node_t *n, const sockaddr_t *skip, sockaddr_t *o
 	return path_best_local_meta_from(n, skip, out, src_out, ADDR_SRC_AUTH_DIRECT);
 }
 
+/* Dial order of a startup META: 0 the address the last direct dial to the
+   node got through, 1 an address on a local subnet, 2 another private
+   address, 3 a public one (an invitation's, or a REQ_EXTERNAL report). A
+   public address that may not answer from inside the LAN (no hairpin NAT)
+   must not hold up a LAN address that would. */
+static int path_startup_tier(const node_t *n, const sockaddr_t *sa) {
+	if(n->meta_last_ok.sa.sa_family && !sockaddrcmp(sa, &n->meta_last_ok)) {
+		return 0;
+	}
+
+	if(n->mesh && local_network_on_link(n->mesh, sa)) {
+		return 1;
+	}
+
+	if(path_address_is_local(sa)) {
+		return 2;
+	}
+
+	return 3;
+}
+
+/* The best recent[] META candidate by path_startup_tier, recent[] order
+   within a tier. */
+static bool path_best_ranked_meta(const node_t *n, const sockaddr_t *skip, sockaddr_t *out, address_source_t *src_out) {
+	int best = -1;
+	int best_tier = 4;
+
+	if(!n || !out) {
+		return false;
+	}
+
+	for(int i = 0; i < MAX_RECENT && n->recent[i].sa.sa_family; i++) {
+		if(!path_is_meta_candidate(n, &n->recent[i], n->recent_source[i], n->recent_cap[i])) {
+			continue;
+		}
+
+		if(skip && !sockaddrcmp(&n->recent[i], skip)) {
+			continue;
+		}
+
+		int tier = path_startup_tier(n, &n->recent[i]);
+
+		if(tier < best_tier) {
+			best = i;
+			best_tier = tier;
+		}
+	}
+
+	if(best < 0) {
+		return false;
+	}
+
+	path_copy_sockaddr(out, &n->recent[best]);
+
+	if(src_out) {
+		*src_out = n->recent_source[best];
+	}
+
+	return true;
+}
+
 bool path_best_startup_meta(const node_t *n, const sockaddr_t *skip, sockaddr_t *out, address_source_t *src_out) {
-	if(path_best_direct_meta(n, skip, out, src_out)) {
+	if(path_best_ranked_meta(n, skip, out, src_out)) {
 		return true;
 	}
 

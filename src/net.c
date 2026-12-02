@@ -96,6 +96,12 @@ void install_node_connection(meshlink_handle_t *mesh, node_t *n, connection_t *c
 	n->connection = c;
 	n->nexthop = n;
 	n->last_successfull_connection = mesh->loop.now.tv_sec;
+
+	/* A dial this node made, straight to the peer's address: dial it first
+	   next time. */
+	if(c->outgoing && !c->status.via_canonical) {
+		path_copy_sockaddr(&n->meta_last_ok, &c->address);
+	}
 	c->node = n;
 }
 
@@ -430,8 +436,10 @@ void retry(meshlink_handle_t *mesh) {
 			});
 		}
 
+		/* The network changed; the address this dial was trying did not
+		   fail. Restart the walk without skipping it. */
 		if(outgoing->pending && !outgoing->pending->status.active) {
-			outgoing_abort_startup(mesh, outgoing);
+			outgoing_restart_startup(mesh, outgoing);
 			outgoing->state = OUTGOING_START;
 			do_outgoing_connection(mesh, outgoing);
 		}

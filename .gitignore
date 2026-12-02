@@ -79,6 +79,7 @@ test/channels-udp-cornercases
 test/discovery
 test/discovery-learn
 test/discovery-identity
+test/startup-dial-order
 test/discovery-failure
 test/duplicate
 test/echo-fork

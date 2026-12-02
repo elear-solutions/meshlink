@@ -19,6 +19,7 @@ TESTS = \
 	discovery \
 	discovery-learn \
 	discovery-identity \
+	startup-dial-order \
 	duplicate \
 	encrypted \
 	ephemeral \
@@ -104,6 +105,7 @@ check_PROGRAMS = \
 	discovery \
 	discovery-learn \
 	discovery-identity \
+	startup-dial-order \
 	duplicate \
 	echo-fork \
 	encrypted \
@@ -216,6 +218,9 @@ discovery_learn_LDADD = $(top_builddir)/src/libmeshlink.la
 
 discovery_identity_SOURCES = discovery-identity.c utils.c utils.h
 discovery_identity_LDADD = $(top_builddir)/src/libmeshlink.la
+
+startup_dial_order_SOURCES = startup-dial-order.c utils.c utils.h
+startup_dial_order_LDADD = $(top_builddir)/src/libmeshlink.la
 
 duplicate_SOURCES = duplicate.c utils.c utils.h
 duplicate_LDADD = $(top_builddir)/src/libmeshlink.la

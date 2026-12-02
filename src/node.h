@@ -234,6 +234,7 @@ typedef struct node_t {
 	struct meta_cutover *meta_cutover;      /* Ordered canonical->direct barrier; owned by net_upgrade.c */
 	time_t last_connect_try;
 	time_t last_successfull_connection;
+	sockaddr_t meta_last_ok;                /* Address the last direct META dial to this node got through */
 
 	// Canonical -> direct upgrade probe state
 	struct connection_t *upgrade_probe;     /* In-flight probe connection, NULL if none */

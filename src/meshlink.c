@@ -2226,6 +2226,16 @@ bool meshlink_start(meshlink_handle_t *mesh) {
 	init_outgoings(mesh);
 	init_adns(mesh);
 	event_loop_stamp_now(&mesh->loop);
+
+	/* The tick below dials. Stop retired the local interface snapshot, and
+	   without it no private address counts as on-link, so the first dial
+	   would skip a LAN address for a public one. Take the snapshot now; the
+	   mesh thread takes it in its namespace when there is one. */
+	if(mesh->netns == -1) {
+		mesh->local_network.retired = false;
+		local_network_refresh(mesh);
+	}
+
 	connection_policy_tick(mesh);
 
 	for splay_each(node_t, n, mesh->nodes) {
@@ -5960,6 +5970,7 @@ void handle_network_change(meshlink_handle_t *mesh, bool online) {
 		return;
 	}
 
+	mesh->network_change_redials++;
 	retry(mesh);
 	signal_trigger(&mesh->loop, &mesh->datafromapp);
 }
