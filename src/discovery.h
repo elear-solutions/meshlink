@@ -21,6 +21,9 @@
 */
 
 #include <stdbool.h>
+#include <stdint.h>
+
+#include "sockaddr.h"
 
 bool discovery_start(meshlink_handle_t *mesh);
 void discovery_stop(meshlink_handle_t *mesh);
@@ -30,5 +33,10 @@ void scan_ifaddrs(meshlink_handle_t *mesh);
 /// Arm one 200ms mDNS query when a peer we would dial has no current LAN presence.
 /** Resets the same timer. A stored recent[] address does not suppress it. */
 void discovery_consider_lan_query(meshlink_handle_t *mesh);
+
+/// Apply one parsed mDNS response: learn from as the address of node name.
+/** A node whose key is known is learned only when fingerprint is that key's
+ *  fingerprint. Returns true when the address was learned. */
+bool discovery_handle_response(meshlink_handle_t *mesh, const char *name, const char *fingerprint, const sockaddr_t *from, uint16_t port);
 
 #endif

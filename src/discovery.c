@@ -392,6 +392,66 @@ static void send_mdns_packet(meshlink_handle_t *mesh, discovery_address_t *addr,
 	}
 }
 
+bool discovery_handle_response(meshlink_handle_t *mesh, const char *name, const char *fingerprint, const sockaddr_t *from, uint16_t port) {
+	node_t *n = name ? (node_t *)meshlink_get_node(mesh, name) : NULL;
+	sockaddr_t sa;
+
+	if(!n) {
+		return false;
+	}
+
+	/* Names are unique only within a mesh. Another mesh on the same LAN can
+	   announce a node with this name; its address must not be learned for
+	   ours. A node whose key is not known yet is taken on the name alone. */
+	char *known = meshlink_get_fingerprint(mesh, (meshlink_node_t *)n);
+
+	if(known && (!fingerprint || strcmp(known, fingerprint))) {
+		logger(mesh, MESHLINK_INFO, "Ignoring a discovery of %s: it announced another key", n->name);
+		free(known);
+		return false;
+	}
+
+	free(known);
+
+	if(n != mesh->self) {
+		logger(mesh, MESHLINK_INFO, "Node %s discovered on the local network.\n", n->name);
+	}
+
+	path_copy_sockaddr(&sa, from);
+
+	switch(sa.sa.sa_family) {
+	case AF_INET:
+		sa.in.sin_port = htons(port);
+		break;
+
+	case AF_INET6:
+		sa.in6.sin6_port = htons(port);
+		break;
+
+	default:
+		logger(mesh, MESHLINK_WARNING, "Could not resolve node %s to a known address family type.\n", n->name);
+		return false;
+	}
+
+	bool learned;
+
+	path_copy_sockaddr(&n->catta_address, &sa);
+	n->last_connect_try = 0;
+
+	bool material = false;
+
+	learned = node_add_recent_address_cap_ex(mesh, n, &sa, ADDR_SRC_DISCOVERY, PATH_CAP_BOTH, &material);
+
+	if(learned) {
+		n->upgrade_recent_idx = 0;
+	}
+
+	path_consider_promotion(mesh, n, PATH_PROMOTION_DISCOVERY);
+	try_upgrade_probe(mesh, n);
+	connection_policy_on_discovery(mesh, n, &sa, ADDR_SRC_DISCOVERY, material);
+	return true;
+}
+
 static void mdns_io_handler(event_loop_t *loop, void *data, int flags) {
 	(void)flags;
 	meshlink_handle_t *mesh = loop->data;
@@ -442,47 +502,7 @@ static void mdns_io_handler(event_loop_t *loop, void *data, int flags) {
 	char *values[2] = {NULL, NULL};
 
 	if(parse_response(buf, len, &name, mesh->appname, "tcp", &port, 2, keys, values)) {
-		node_t *n = (node_t *)meshlink_get_node(mesh, values[0]);
-
-		if(n) {
-			if(n != mesh->self) {
-				logger(mesh, MESHLINK_INFO, "Node %s discovered on the local network.\n", n->name);
-			}
-
-			switch(sa.sa.sa_family) {
-			case AF_INET:
-				sa.in.sin_port = htons(port);
-				break;
-
-			case AF_INET6:
-				sa.in6.sin6_port = htons(port);
-				break;
-
-			default:
-				logger(mesh, MESHLINK_WARNING, "Could not resolve node %s to a known address family type.\n", n->name);
-				sa.sa.sa_family = AF_UNKNOWN;
-				break;
-			}
-
-			if(sa.sa.sa_family != AF_UNKNOWN) {
-				bool learned;
-
-				path_copy_sockaddr(&n->catta_address, &sa);
-				n->last_connect_try = 0;
-
-				bool material = false;
-
-				learned = node_add_recent_address_cap_ex(mesh, n, &sa, ADDR_SRC_DISCOVERY, PATH_CAP_BOTH, &material);
-
-				if(learned) {
-					n->upgrade_recent_idx = 0;
-				}
-
-				path_consider_promotion(mesh, n, PATH_PROMOTION_DISCOVERY);
-				try_upgrade_probe(mesh, n);
-				connection_policy_on_discovery(mesh, n, &sa, ADDR_SRC_DISCOVERY, material);
-			}
-		}
+		(void)discovery_handle_response(mesh, values[0], values[1], &sa, port);
 	} else if(parse_request(buf, len, mesh->appname, "tcp")) {
 		char *fingerprint = meshlink_get_fingerprint(mesh, (meshlink_node_t *)mesh->self);
 		const char *response_values[] = {mesh->name, fingerprint};

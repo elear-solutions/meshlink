@@ -18,6 +18,7 @@ TESTS = \
 	datagram-channel-mix \
 	discovery \
 	discovery-learn \
+	discovery-identity \
 	duplicate \
 	encrypted \
 	ephemeral \
@@ -102,6 +103,7 @@ check_PROGRAMS = \
 	datagram-channel-mix \
 	discovery \
 	discovery-learn \
+	discovery-identity \
 	duplicate \
 	echo-fork \
 	encrypted \
@@ -211,6 +213,9 @@ discovery_LDADD = $(top_builddir)/src/libmeshlink.la
 
 discovery_learn_SOURCES = discovery-learn.c utils.c utils.h
 discovery_learn_LDADD = $(top_builddir)/src/libmeshlink.la
+
+discovery_identity_SOURCES = discovery-identity.c utils.c utils.h
+discovery_identity_LDADD = $(top_builddir)/src/libmeshlink.la
 
 duplicate_SOURCES = duplicate.c utils.c utils.h
 duplicate_LDADD = $(top_builddir)/src/libmeshlink.la
