@@ -2654,6 +2654,16 @@ void utcp_set_user_timeout(struct utcp *u, int timeout) {
 	}
 }
 
+/* A reliable connection polls whenever its send buffer has room. An unreliable one
+   polls once, when it becomes established. If that happened before the owner set
+   its poll callback or send buffer, the poll is still pending: keep it, so the
+   callback learns the connection is established. */
+static void refresh_poll(struct utcp_connection *c) {
+	if(is_reliable(c)) {
+		c->do_poll = buffer_free(&c->sndbuf);
+	}
+}
+
 size_t utcp_get_sndbuf(struct utcp_connection *c) {
 	return c ? c->sndbuf.maxsize : 0;
 }
@@ -2682,7 +2692,7 @@ void utcp_set_sndbuf(struct utcp_connection *c, void *data, size_t size) {
 
 	set_buffer_storage(&c->sndbuf, data, size);
 
-	c->do_poll = is_reliable(c) && buffer_free(&c->sndbuf);
+	refresh_poll(c);
 }
 
 size_t utcp_get_rcvbuf(struct utcp_connection *c) {
@@ -2769,7 +2779,7 @@ void utcp_set_recv_cb(struct utcp_connection *c, utcp_recv_t recv) {
 void utcp_set_poll_cb(struct utcp_connection *c, utcp_poll_t poll) {
 	if(c) {
 		c->poll = poll;
-		c->do_poll = is_reliable(c) && buffer_free(&c->sndbuf);
+		refresh_poll(c);
 	}
 }
 
