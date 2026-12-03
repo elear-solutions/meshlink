@@ -336,8 +336,10 @@ void outgoing_note_failed_dest(outgoing_t *outgoing, const sockaddr_t *sa) {
 }
 
 /* cancel: bump generation and unlink the socket so a late ACK is stale.
-   Keep generation unchanged when the socket just became the primary. */
-static void outgoing_clear_pending(meshlink_handle_t *mesh, outgoing_t *outgoing, bool cancel) {
+   dest_failed: also record the socket's destination as failed, so the next
+   walk skips it. Keep generation unchanged when the socket just became the
+   primary. */
+static void outgoing_clear_pending_ex(meshlink_handle_t *mesh, outgoing_t *outgoing, bool cancel, bool dest_failed) {
 	connection_t *c;
 
 	if(!mesh || !outgoing) {
@@ -349,7 +351,10 @@ static void outgoing_clear_pending(meshlink_handle_t *mesh, outgoing_t *outgoing
 	outgoing->startup_waiting_dns = false;
 
 	if(c && cancel) {
-		outgoing_note_failed_dest(outgoing, &c->address);
+		if(dest_failed) {
+			outgoing_note_failed_dest(outgoing, &c->address);
+		}
+
 		outgoing->generation++;
 		c->outgoing = NULL;
 	} else if(c && !cancel) {
@@ -359,11 +364,15 @@ static void outgoing_clear_pending(meshlink_handle_t *mesh, outgoing_t *outgoing
 	outgoing->pending = NULL;
 }
 
+static void outgoing_clear_pending(meshlink_handle_t *mesh, outgoing_t *outgoing, bool cancel) {
+	outgoing_clear_pending_ex(mesh, outgoing, cancel, cancel);
+}
+
 void outgoing_detach_startup(meshlink_handle_t *mesh, outgoing_t *outgoing) {
 	outgoing_clear_pending(mesh, outgoing, true);
 }
 
-void outgoing_abort_startup(meshlink_handle_t *mesh, outgoing_t *outgoing) {
+static void outgoing_end_startup(meshlink_handle_t *mesh, outgoing_t *outgoing, bool dest_failed) {
 	connection_t *c;
 
 	if(!mesh || !outgoing) {
@@ -377,12 +386,20 @@ void outgoing_abort_startup(meshlink_handle_t *mesh, outgoing_t *outgoing) {
 		return;
 	}
 
-	outgoing_clear_pending(mesh, outgoing, true);
+	outgoing_clear_pending_ex(mesh, outgoing, true, dest_failed);
 
 	/* Never terminate a socket the caller still owns via list_delete(outgoings). */
 	if(c && connection_is_listed(mesh, c)) {
 		terminate_connection(mesh, c, false);
 	}
+}
+
+void outgoing_abort_startup(meshlink_handle_t *mesh, outgoing_t *outgoing) {
+	outgoing_end_startup(mesh, outgoing, true);
+}
+
+void outgoing_restart_startup(meshlink_handle_t *mesh, outgoing_t *outgoing) {
+	outgoing_end_startup(mesh, outgoing, false);
 }
 
 static void outgoing_startup_timeout(event_loop_t *loop, void *data) {

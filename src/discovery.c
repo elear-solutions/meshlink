@@ -221,25 +221,40 @@ void discovery_consider_lan_query(meshlink_handle_t *mesh) {
 	}
 }
 
+/* An interface came up or went away. Before the first scan has finished
+   (the baseline) nothing is a change: those interfaces were there all along. */
+static void discovery_note_change(meshlink_handle_t *mesh) {
+	if(mesh->discovery.addr_set_initialized) {
+		mesh->discovery.change_pending = true;
+	}
+}
+
+/* Ends one scan or batch of interface events. The first one records the
+   baseline and changes nothing. A later one that added or removed an
+   interface or an address is a network change: it redials, once per batch. */
 static void discovery_commit_address_set(meshlink_handle_t *mesh) {
 	uint64_t fp;
 
 	fp = discovery_address_set_fingerprint(mesh);
 	bool first;
 
-	if(fp == mesh->discovery.addr_set_fingerprint) {
-		return;
+	if(fp != mesh->discovery.addr_set_fingerprint || !mesh->discovery.addr_set_initialized) {
+		first = !mesh->discovery.addr_set_initialized;
+		mesh->discovery.addr_set_fingerprint = fp;
+		mesh->discovery.addr_set_initialized = true;
+
+		if(!first) {
+			connection_policy_advance_network_epoch(mesh);
+			mesh->discovery.change_pending = true;
+		}
+
+		discovery_consider_lan_query(mesh);
 	}
 
-	first = !mesh->discovery.addr_set_initialized;
-	mesh->discovery.addr_set_fingerprint = fp;
-	mesh->discovery.addr_set_initialized = true;
-
-	if(!first) {
-		connection_policy_advance_network_epoch(mesh);
+	if(mesh->discovery.change_pending) {
+		mesh->discovery.change_pending = false;
+		handle_network_change(mesh, mesh->discovery.iface_count > 0);
 	}
-
-	discovery_consider_lan_query(mesh);
 }
 
 static void send_mdns_packet_ipv4(meshlink_handle_t *mesh, int fd, int index, const sockaddr_t *src, const sockaddr_t *dest, void *data, size_t len) {
@@ -392,6 +407,83 @@ static void send_mdns_packet(meshlink_handle_t *mesh, discovery_address_t *addr,
 	}
 }
 
+bool discovery_handle_response(meshlink_handle_t *mesh, const char *name, const char *fingerprint, const sockaddr_t *from, uint16_t port) {
+	node_t *n = name ? (node_t *)meshlink_get_node(mesh, name) : NULL;
+	sockaddr_t sa;
+
+	if(!n) {
+		return false;
+	}
+
+	/* Names are unique only within a mesh. Another mesh on the same LAN can
+	   announce a node with this name; its address must not be learned for
+	   ours. A node whose key is not known yet is taken on the name alone. */
+	char *known = meshlink_get_fingerprint(mesh, (meshlink_node_t *)n);
+
+	if(known && (!fingerprint || strcmp(known, fingerprint))) {
+		logger(mesh, MESHLINK_INFO, "Ignoring a discovery of %s: it announced another key", n->name);
+		free(known);
+		return false;
+	}
+
+	free(known);
+
+	if(n != mesh->self) {
+		logger(mesh, MESHLINK_INFO, "Node %s discovered on the local network.\n", n->name);
+	}
+
+	path_copy_sockaddr(&sa, from);
+
+	switch(sa.sa.sa_family) {
+	case AF_INET:
+		sa.in.sin_port = htons(port);
+		break;
+
+	case AF_INET6:
+		sa.in6.sin6_port = htons(port);
+		break;
+
+	default:
+		logger(mesh, MESHLINK_WARNING, "Could not resolve node %s to a known address family type.\n", n->name);
+		return false;
+	}
+
+	bool learned;
+
+	path_copy_sockaddr(&n->catta_address, &sa);
+	n->last_connect_try = 0;
+
+	bool material = false;
+
+	learned = node_add_recent_address_cap_ex(mesh, n, &sa, ADDR_SRC_DISCOVERY, PATH_CAP_BOTH, &material);
+
+	if(learned) {
+		n->upgrade_recent_idx = 0;
+	}
+
+	path_consider_promotion(mesh, n, PATH_PROMOTION_DISCOVERY);
+	try_upgrade_probe(mesh, n);
+	connection_policy_on_discovery(mesh, n, &sa, ADDR_SRC_DISCOVERY, material);
+	return true;
+}
+
+static void iface_up(meshlink_handle_t *mesh, int index);
+static void iface_down(meshlink_handle_t *mesh, int index);
+
+bool discovery_baseline_ready(const meshlink_handle_t *mesh) {
+	return mesh->discovery.addr_set_initialized;
+}
+
+void discovery_change_iface(meshlink_handle_t *mesh, int index, bool up) {
+	if(up) {
+		iface_up(mesh, index);
+	} else {
+		iface_down(mesh, index);
+	}
+
+	discovery_commit_address_set(mesh);
+}
+
 static void mdns_io_handler(event_loop_t *loop, void *data, int flags) {
 	(void)flags;
 	meshlink_handle_t *mesh = loop->data;
@@ -442,47 +534,7 @@ static void mdns_io_handler(event_loop_t *loop, void *data, int flags) {
 	char *values[2] = {NULL, NULL};
 
 	if(parse_response(buf, len, &name, mesh->appname, "tcp", &port, 2, keys, values)) {
-		node_t *n = (node_t *)meshlink_get_node(mesh, values[0]);
-
-		if(n) {
-			if(n != mesh->self) {
-				logger(mesh, MESHLINK_INFO, "Node %s discovered on the local network.\n", n->name);
-			}
-
-			switch(sa.sa.sa_family) {
-			case AF_INET:
-				sa.in.sin_port = htons(port);
-				break;
-
-			case AF_INET6:
-				sa.in6.sin6_port = htons(port);
-				break;
-
-			default:
-				logger(mesh, MESHLINK_WARNING, "Could not resolve node %s to a known address family type.\n", n->name);
-				sa.sa.sa_family = AF_UNKNOWN;
-				break;
-			}
-
-			if(sa.sa.sa_family != AF_UNKNOWN) {
-				bool learned;
-
-				path_copy_sockaddr(&n->catta_address, &sa);
-				n->last_connect_try = 0;
-
-				bool material = false;
-
-				learned = node_add_recent_address_cap_ex(mesh, n, &sa, ADDR_SRC_DISCOVERY, PATH_CAP_BOTH, &material);
-
-				if(learned) {
-					n->upgrade_recent_idx = 0;
-				}
-
-				path_consider_promotion(mesh, n, PATH_PROMOTION_DISCOVERY);
-				try_upgrade_probe(mesh, n);
-				connection_policy_on_discovery(mesh, n, &sa, ADDR_SRC_DISCOVERY, material);
-			}
-		}
+		(void)discovery_handle_response(mesh, values[0], values[1], &sa, port);
 	} else if(parse_request(buf, len, mesh->appname, "tcp")) {
 		char *fingerprint = meshlink_get_fingerprint(mesh, (meshlink_node_t *)mesh->self);
 		const char *response_values[] = {mesh->name, fingerprint};
@@ -572,7 +624,7 @@ static void iface_up(meshlink_handle_t *mesh, int index) {
 		}
 	}
 
-	handle_network_change(mesh, true);
+	discovery_note_change(mesh);
 }
 
 static void iface_down(meshlink_handle_t *mesh, int index) {
@@ -597,7 +649,7 @@ static void iface_down(meshlink_handle_t *mesh, int index) {
 
 	memmove(p, p + 1, (mesh->discovery.ifaces + --mesh->discovery.iface_count - p) * sizeof(*p));
 
-	handle_network_change(mesh, mesh->discovery.iface_count);
+	discovery_note_change(mesh);
 }
 
 /* Link-local IPv6 is not announced. sockaddr2str() drops the zone, and a
@@ -953,11 +1005,6 @@ static void netlink_io_handler(event_loop_t *loop, void *data, int flags) {
 			}
 		} else {
 			netlink_parse(mesh, &msg, result);
-
-			if(loop->now.tv_sec > mesh->discovery.last_update + 5) {
-				mesh->discovery.last_update = loop->now.tv_sec;
-				handle_network_change(mesh, true);
-			}
 		}
 	}
 
@@ -975,13 +1022,8 @@ static void reachability_change_callback(SCNetworkReachabilityRef reachability, 
 
 	pthread_mutex_lock(&mesh->mutex);
 
+	/* The scan redials when an interface or an address changed. */
 	scan_ifaddrs(mesh);
-
-	if(mesh->loop.now.tv_sec > mesh->discovery.last_update + 5) {
-		logger(mesh, MESHLINK_INFO, "Network change detected");
-		mesh->discovery.last_update = mesh->loop.now.tv_sec;
-		handle_network_change(mesh, true);
-	}
 
 	pthread_mutex_unlock(&mesh->mutex);
 }
@@ -1390,6 +1432,7 @@ void discovery_stop(meshlink_handle_t *mesh) {
 	mesh->discovery.address_count = 0;
 	mesh->discovery.addr_set_fingerprint = 0;
 	mesh->discovery.addr_set_initialized = false;
+	mesh->discovery.change_pending = false;
 	mesh->discovery.addr_dump_complete = false;
 
 	if(mesh->discovery.pfroute_io.cb) {

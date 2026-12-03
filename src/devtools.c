@@ -970,6 +970,54 @@ bool devtool_self_initiates_meta(meshlink_handle_t *mesh) {
 	return initiates;
 }
 
+bool devtool_discovery_baseline_ready(meshlink_handle_t *mesh) {
+	if(pthread_mutex_lock(&mesh->mutex) != 0) {
+		abort();
+	}
+
+	bool ready = discovery_baseline_ready(mesh);
+	pthread_mutex_unlock(&mesh->mutex);
+	return ready;
+}
+
+void devtool_discovery_change_iface(meshlink_handle_t *mesh, int index, bool up) {
+	if(pthread_mutex_lock(&mesh->mutex) != 0) {
+		abort();
+	}
+
+	discovery_change_iface(mesh, index, up);
+	pthread_mutex_unlock(&mesh->mutex);
+}
+
+unsigned devtool_network_change_redials(meshlink_handle_t *mesh) {
+	if(pthread_mutex_lock(&mesh->mutex) != 0) {
+		abort();
+	}
+
+	unsigned redials = mesh->network_change_redials;
+	pthread_mutex_unlock(&mesh->mutex);
+	return redials;
+}
+
+bool devtool_discovery_response(meshlink_handle_t *mesh, const char *name, const char *fingerprint,
+                                const struct sockaddr *addr, uint16_t port) {
+	sockaddr_t sa;
+
+	if(!mesh || !name || !addr) {
+		meshlink_errno = MESHLINK_EINVAL;
+		return false;
+	}
+
+	if(pthread_mutex_lock(&mesh->mutex) != 0) {
+		abort();
+	}
+
+	path_copy_sockaddr(&sa, (const sockaddr_t *)addr);
+	bool learned = discovery_handle_response(mesh, name, fingerprint, &sa, port);
+	pthread_mutex_unlock(&mesh->mutex);
+	return learned;
+}
+
 bool devtool_learn_discovery_address(meshlink_handle_t *mesh, meshlink_node_t *node,
                                      const struct sockaddr *addr) {
 	sockaddr_t sa;

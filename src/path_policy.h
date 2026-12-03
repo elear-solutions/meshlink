@@ -321,7 +321,9 @@ bool path_sanitize_recent(struct meshlink_handle *mesh, struct node_t *n);
 bool path_best_direct_meta(const struct node_t *n, const sockaddr_t *skip, sockaddr_t *out, address_source_t *src_out);
 /* Local META pick: DISCOVERY or AUTH_DIRECT, path_address_is_local, META-capable. No EDGE_DIRECT. */
 bool path_best_local_meta(const struct node_t *n, const sockaddr_t *skip, sockaddr_t *out, address_source_t *src_out);
-/* One startup META pick: best recent[] candidate, else a direct known edge. */
+/* One startup META pick: the best recent[] candidate in dial order (the
+   last address a direct dial got through, then local-subnet, other private
+   and public addresses), else a direct known edge. */
 bool path_best_startup_meta(const struct node_t *n, const sockaddr_t *skip, sockaddr_t *out, address_source_t *src_out);
 bool path_has_direct_meta_candidate(const struct node_t *n, const sockaddr_t *skip);
 /* Sole reader for "this META is canonical": via_canonical (kept in sync with meta_dial_tier) or address match. */

@@ -174,6 +174,7 @@ struct meshlink_handle {
 	time_t connection_burst_time;
 	time_t last_hard_try;
 	time_t last_unreachable;
+	unsigned network_change_redials;  /* handle_network_change() calls that ran retry() */
 	timeout_t pingtimer;
 	timeout_t periodictimer;
 
@@ -266,7 +267,8 @@ struct meshlink_handle {
 		io_t sockets[2];
 		time_t last_update;
 		uint64_t addr_set_fingerprint; /* FNV-1a of ifaces + addresses; 0 until first commit */
-		bool addr_set_initialized;
+		bool addr_set_initialized;     /* The first scan (the baseline) has finished */
+		bool change_pending;           /* An interface changed since the baseline; redial at the batch end */
 		bool addr_dump_complete;       /* Linux: GETADDR dump finished; later batches may advance epoch */
 		timeout_t lan_query_timeout;   /* one coalesced mDNS query when a dial target lacks presence */
 		unsigned lan_query_fires;      /* times that timer called discovery_refresh */

@@ -125,6 +125,10 @@ void reset_outgoing(struct outgoing_t *);
 /* Close the in-flight startup socket and record it as skip. Never call from a
    list destructor that still holds the connection. */
 void outgoing_abort_startup(struct meshlink_handle *mesh, struct outgoing_t *);
+/* Close the in-flight startup socket without recording its destination as
+   failed, so the dial that follows can use it again. For a restart that is
+   not the destination's fault: a network change. */
+void outgoing_restart_startup(struct meshlink_handle *mesh, struct outgoing_t *);
 /* Untrack the startup socket without closing it. Today: blacklist. */
 void outgoing_detach_startup(struct meshlink_handle *mesh, struct outgoing_t *);
 /* Persist a failed startup dest on the outgoing walk and, if no META is active yet, on the node. */

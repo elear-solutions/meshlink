@@ -349,6 +349,23 @@ void devtool_set_allow_peer_bootstrap(meshlink_handle_t *mesh, bool allow);
 bool devtool_learn_discovery_address(meshlink_handle_t *mesh, meshlink_node_t *node,
                                      const struct sockaddr *addr);
 
+/// Apply one mDNS response as the discovery socket would after parsing it.
+/** name and fingerprint are the announced node name and key fingerprint; addr
+ *  is the sender and port the announced META port. Returns true when the
+ *  address was learned for the node of that name.
+ */
+bool devtool_discovery_response(meshlink_handle_t *mesh, const char *name, const char *fingerprint,
+                                const struct sockaddr *addr, uint16_t port);
+
+/// True once discovery's first interface scan after meshlink_start has finished.
+bool devtool_discovery_baseline_ready(meshlink_handle_t *mesh);
+
+/// Bring interface index up (or take it down) as a later scan would, ending the batch.
+void devtool_discovery_change_iface(meshlink_handle_t *mesh, int index, bool up);
+
+/// How many times a network change has made the mesh redial (handle_network_change).
+unsigned devtool_network_change_redials(meshlink_handle_t *mesh);
+
 /// Clear runtime DISCOVERY presence for a peer without touching recent[] or AUTH_DIRECT grace.
 /** Setup only: isolates LAN_AUTH_DIRECT_GRACE_SEC after a live local META drop.
  *  Does not advance the network epoch and does not clear lan_auth_direct_until.
