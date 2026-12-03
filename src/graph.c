@@ -259,11 +259,13 @@ static void check_reachability(meshlink_handle_t *mesh) {
 				n->last_path_tier = PATH_TIER_NONE;
 			}
 
+			channel_refresh_carrier(mesh, n);
+
+			/* After the carrier refresh, so a node that is back retransmits at the
+			   MTU of the path it is reachable on now. */
 			if(n->utcp) {
 				utcp_offline(n->utcp, !n->status.reachable);
 			}
-
-			channel_refresh_carrier(mesh, n);
 
 			if(n->status.reachable) {
 				path_peer_ensure_udp_key(mesh, n);

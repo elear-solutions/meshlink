@@ -2822,14 +2822,20 @@ void utcp_offline(struct utcp *utcp, bool offline) {
 		utcp_expect_data(c, offline);
 
 		if(!offline) {
-			if(timespec_isset(&c->rtrx_timeout)) {
-				c->rtrx_timeout = now;
-			}
-
-			utcp->connections[i]->rtt_start.tv_sec = 0;
+			c->rtt_start.tv_sec = 0;
 
 			if(c->rto > START_RTO) {
 				c->rto = START_RTO;
+			}
+
+			/* The peer is back. Send what it has not acknowledged now, with the
+			   backoff reset, rather than marking the timer due: a segment from the
+			   peer that acknowledges nothing new (its own retransmit) would re-arm
+			   the timer for a full RTO before the next utcp_timeout() saw it due.
+			   A connection whose timeout has passed is left to utcp_timeout(). */
+			if(c->state != CLOSED && timespec_isset(&c->rtrx_timeout)
+			                && !(timespec_isset(&c->conn_timeout) && timespec_lt(&c->conn_timeout, &now))) {
+				retransmit(c);
 			}
 		}
 	}
