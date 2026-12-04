@@ -778,6 +778,7 @@ static void start_retransmit_timer(struct utcp_connection *c) {
 
 static void stop_retransmit_timer(struct utcp_connection *c) {
 	timespec_clear(&c->rtrx_timeout);
+	c->retransmit_due = false;
 	debug(c, "rtrx_timeout cleared\n");
 }
 
@@ -1086,6 +1087,8 @@ static void fast_retransmit(struct utcp_connection *c) {
 }
 
 static void retransmit(struct utcp_connection *c) {
+	c->retransmit_due = false;
+
 	if(c->state == CLOSED || c->snd.last == c->snd.una) {
 		debug(c, "retransmit() called but nothing to retransmit!\n");
 		stop_retransmit_timer(c);
@@ -2349,7 +2352,7 @@ struct timespec utcp_timeout(struct utcp *utcp) {
 			}
 		}
 
-		if(timespec_isset(&c->rtrx_timeout) && timespec_lt(&c->rtrx_timeout, &now)) {
+		if(timespec_isset(&c->rtrx_timeout) && (c->retransmit_due || timespec_lt(&c->rtrx_timeout, &now))) {
 			debug(c, "retransmitting after timeout\n");
 			retransmit(c);
 		}
@@ -2627,8 +2630,13 @@ void utcp_reset_timers(struct utcp *utcp) {
 			continue;
 		}
 
+		/* Callers run inside the receive path of the node's SPTPS session (handshake
+		   completion), where sending a record could re-enter that session before it
+		   has settled its own state. So the retransmit is not sent here but forced
+		   for the next utcp_timeout(), which the loop runs before it waits again. A
+		   duplicate ACK in between re-arms the timer but cannot postpone it. */
 		if(timespec_isset(&c->rtrx_timeout)) {
-			c->rtrx_timeout = now;
+			c->retransmit_due = true;
 		}
 
 		if(timespec_isset(&c->conn_timeout)) {
@@ -2651,6 +2659,16 @@ int utcp_get_user_timeout(struct utcp *u) {
 void utcp_set_user_timeout(struct utcp *u, int timeout) {
 	if(u) {
 		u->timeout = timeout;
+	}
+}
+
+/* A reliable connection polls whenever its send buffer has room. An unreliable one
+   polls once, when it becomes established. If that happened before the owner set
+   its poll callback or send buffer, the poll is still pending: keep it, so the
+   callback learns the connection is established. */
+static void refresh_poll(struct utcp_connection *c) {
+	if(is_reliable(c)) {
+		c->do_poll = buffer_free(&c->sndbuf);
 	}
 }
 
@@ -2682,7 +2700,7 @@ void utcp_set_sndbuf(struct utcp_connection *c, void *data, size_t size) {
 
 	set_buffer_storage(&c->sndbuf, data, size);
 
-	c->do_poll = is_reliable(c) && buffer_free(&c->sndbuf);
+	refresh_poll(c);
 }
 
 size_t utcp_get_rcvbuf(struct utcp_connection *c) {
@@ -2769,7 +2787,7 @@ void utcp_set_recv_cb(struct utcp_connection *c, utcp_recv_t recv) {
 void utcp_set_poll_cb(struct utcp_connection *c, utcp_poll_t poll) {
 	if(c) {
 		c->poll = poll;
-		c->do_poll = is_reliable(c) && buffer_free(&c->sndbuf);
+		refresh_poll(c);
 	}
 }
 
@@ -2822,14 +2840,20 @@ void utcp_offline(struct utcp *utcp, bool offline) {
 		utcp_expect_data(c, offline);
 
 		if(!offline) {
-			if(timespec_isset(&c->rtrx_timeout)) {
-				c->rtrx_timeout = now;
-			}
-
-			utcp->connections[i]->rtt_start.tv_sec = 0;
+			c->rtt_start.tv_sec = 0;
 
 			if(c->rto > START_RTO) {
 				c->rto = START_RTO;
+			}
+
+			/* The peer is back. Send what it has not acknowledged now, with the
+			   backoff reset, rather than marking the timer due: a segment from the
+			   peer that acknowledges nothing new (its own retransmit) would re-arm
+			   the timer for a full RTO before the next utcp_timeout() saw it due.
+			   A connection whose timeout has passed is left to utcp_timeout(). */
+			if(c->state != CLOSED && timespec_isset(&c->rtrx_timeout)
+			                && !(timespec_isset(&c->conn_timeout) && timespec_lt(&c->conn_timeout, &now))) {
+				retransmit(c);
 			}
 		}
 	}

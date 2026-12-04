@@ -118,8 +118,13 @@ bool utcp_mtu_change_pending(const struct utcp *utcp);
 /* Send callback grows the MTU mid-ack. False if the second segment uses a freed buffer. */
 bool utcp_mtu_reentry_unit(void);
 
+/* The path to the peer works again (a new key). Resets the backoff and the
+   connection timeouts, and retransmits unacknowledged data at the next
+   utcp_timeout(), whether or not the timer is due by then. */
 void utcp_reset_timers(struct utcp *utcp);
 
+/* The peer went away (offline) or is reachable again. On a return, every connection
+   with unacknowledged data retransmits it in this call, with the backoff reset. */
 void utcp_offline(struct utcp *utcp, bool offline);
 void utcp_set_retransmit_cb(struct utcp *utcp, utcp_retransmit_t retransmit);
 bool utcp_connection_established(const struct utcp_connection *c);

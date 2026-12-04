@@ -5059,6 +5059,14 @@ void meshlink_set_channel_poll_cb(meshlink_handle_t *mesh, meshlink_channel_t *c
 
 	channel->poll_cb = cb;
 	utcp_set_poll_cb(channel->c, (cb || channel->aio_send) ? channel_poll : NULL);
+
+	/* Polls are delivered from the loop's idle pass. The loop may be parked in
+	   pselect(): wake it, so a poll that is already due (the channel is
+	   established, or has room to send) reaches the new callback now. */
+	if(cb && mesh->threadstarted) {
+		signal_trigger(&mesh->loop, &mesh->datafromapp);
+	}
+
 	pthread_mutex_unlock(&mesh->mutex);
 }
 
@@ -5127,6 +5135,13 @@ void meshlink_set_channel_sndbuf_storage(meshlink_handle_t *mesh, meshlink_chann
 	}
 
 	utcp_set_sndbuf(channel->c, buf, size);
+
+	/* A send buffer with room makes a reliable channel's poll due. Wake the loop,
+	   as meshlink_set_channel_poll_cb() does, so the poll is delivered now. */
+	if((channel->poll_cb || channel->aio_send) && mesh->threadstarted) {
+		signal_trigger(&mesh->loop, &mesh->datafromapp);
+	}
+
 	pthread_mutex_unlock(&mesh->mutex);
 }
 

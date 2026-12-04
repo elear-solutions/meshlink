@@ -111,6 +111,10 @@ struct utcp_connection {
 	bool reapable;
 	bool do_poll;
 
+	// Retransmit at the next utcp_timeout() even if the timer is not due:
+	// utcp_reset_timers() saw the path back, and a duplicate ACK must not postpone it.
+	bool retransmit_due;
+
 	// Replaced by a new connection for the same port pair: stays allocated for its
 	// owner, but is no longer found by incoming packets.
 	bool detached;

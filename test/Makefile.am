@@ -61,6 +61,8 @@ TESTS = \
 	utcp-closed-syn \
 	utcp-random \
 	channels-session-restart \
+	utcp-return-retransmit \
+	channels-poll-established \
 	channels-utcp-prng \
 	node-session-cb \
 	utcp-benchmark \
@@ -149,6 +151,8 @@ check_PROGRAMS = \
 	utcp-closed-syn \
 	utcp-random \
 	channels-session-restart \
+	utcp-return-retransmit \
+	channels-poll-established \
 	channels-utcp-prng \
 	node-session-cb
 
@@ -345,6 +349,12 @@ utcp_random_LDADD = $(top_builddir)/src/.libs/libmeshlink.a
 
 channels_session_restart_SOURCES = channels-session-restart.c utcp-peek.c utcp-peek.h utils.c utils.h
 channels_session_restart_LDADD = $(top_builddir)/src/.libs/libmeshlink.a
+
+utcp_return_retransmit_SOURCES = utcp-return-retransmit.c
+utcp_return_retransmit_LDADD = $(top_builddir)/src/.libs/libmeshlink.a
+
+channels_poll_established_SOURCES = channels-poll-established.c utils.c utils.h
+channels_poll_established_LDADD = $(top_builddir)/src/.libs/libmeshlink.a
 
 channels_utcp_prng_SOURCES = channels-utcp-prng.c utcp-peek.c utcp-peek.h utils.c utils.h
 channels_utcp_prng_LDADD = $(top_builddir)/src/.libs/libmeshlink.a
