@@ -778,6 +778,7 @@ static void start_retransmit_timer(struct utcp_connection *c) {
 
 static void stop_retransmit_timer(struct utcp_connection *c) {
 	timespec_clear(&c->rtrx_timeout);
+	c->retransmit_due = false;
 	debug(c, "rtrx_timeout cleared\n");
 }
 
@@ -1086,6 +1087,8 @@ static void fast_retransmit(struct utcp_connection *c) {
 }
 
 static void retransmit(struct utcp_connection *c) {
+	c->retransmit_due = false;
+
 	if(c->state == CLOSED || c->snd.last == c->snd.una) {
 		debug(c, "retransmit() called but nothing to retransmit!\n");
 		stop_retransmit_timer(c);
@@ -2349,7 +2352,7 @@ struct timespec utcp_timeout(struct utcp *utcp) {
 			}
 		}
 
-		if(timespec_isset(&c->rtrx_timeout) && timespec_lt(&c->rtrx_timeout, &now)) {
+		if(timespec_isset(&c->rtrx_timeout) && (c->retransmit_due || timespec_lt(&c->rtrx_timeout, &now))) {
 			debug(c, "retransmitting after timeout\n");
 			retransmit(c);
 		}
@@ -2627,8 +2630,13 @@ void utcp_reset_timers(struct utcp *utcp) {
 			continue;
 		}
 
+		/* Callers run inside the receive path of the node's SPTPS session (handshake
+		   completion), where sending a record could re-enter that session before it
+		   has settled its own state. So the retransmit is not sent here but forced
+		   for the next utcp_timeout(), which the loop runs before it waits again. A
+		   duplicate ACK in between re-arms the timer but cannot postpone it. */
 		if(timespec_isset(&c->rtrx_timeout)) {
-			c->rtrx_timeout = now;
+			c->retransmit_due = true;
 		}
 
 		if(timespec_isset(&c->conn_timeout)) {
