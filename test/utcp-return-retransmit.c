@@ -5,11 +5,16 @@
    away, which backs its timer off. B also left with a byte of its own that A had
    received but whose acknowledgement B never got.
 
-   When B is back, meshlink calls utcp_offline(false) on A at the reachable transition.
-   B retransmits its own byte at its own return. Over the meta connection, that
-   duplicate can reach A in the same read as the edge that made B reachable, before
-   A's next utcp_timeout(). It acknowledges nothing new. A must still send its data
-   to B right away, not one retransmit timeout later. */
+   When B is back, B retransmits its own byte. That duplicate acknowledges nothing
+   new, and it can reach A before A's next utcp_timeout(). A must still send its data
+   to B right away, not one retransmit timeout later. Two ways back:
+
+   - reachable: meshlink calls utcp_offline(false) on A at the reachable transition.
+     Over the meta connection, B's duplicate can come in the same read as the edge
+     that made B reachable.
+   - new key: data can flow only once the node key is renegotiated. meshlink calls
+     utcp_reset_timers() on A when the SPTPS handshake completes, from inside the
+     SPTPS receive path. B's duplicate can come right after it, in the same pass. */
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -141,8 +146,12 @@ static long rtrx_in_usec(const struct utcp_connection *c) {
 	return (c->rtrx_timeout.tv_sec - now.tv_sec) * 1000000L + (c->rtrx_timeout.tv_nsec - now.tv_nsec) / 1000L;
 }
 
-int main(void) {
+static void scenario(bool new_key) {
 	static struct endpoint a, b;
+
+	memset(&a, 0, sizeof(a));
+	memset(&b, 0, sizeof(b));
+	b_away = false;
 
 	a.utcp = utcp_init(NULL, NULL, on_send, on_random, &a);
 	b.utcp = utcp_init(on_accept, NULL, on_send, on_random, &b);
@@ -188,32 +197,61 @@ int main(void) {
 	assert(a.conn->snd.last - a.conn->snd.una == 6);
 	assert(b.nreceived == 0);
 
-	/* B is back. It retransmits its own byte at its return. That duplicate reaches A
-	   right after A's reachable transition, before A's next utcp_timeout(). */
-
-	b_away = false;
-	utcp_offline(b.utcp, false);
-	utcp_timeout(b.utcp);
-	assert(a.head != a.tail);
-
 	struct timespec returned;
-	clock_gettime(TEST_CLOCK, &returned);
-	utcp_offline(a.utcp, false);
 
-	// The backoff is reset: the next retransmit is at most the initial timeout away.
+	if(!new_key) {
+		/* B is back. It retransmits its own byte at its return. That duplicate reaches
+		   A right after A's reachable transition, before A's next utcp_timeout(). */
 
-	assert(rtrx_in_usec(a.conn) <= START_RTO);
+		b_away = false;
+		utcp_offline(b.utcp, false);
+		utcp_timeout(b.utcp);
+		assert(a.head != a.tail);
+
+		clock_gettime(TEST_CLOCK, &returned);
+		utcp_offline(a.utcp, false);
+
+		// The backoff is reset: the next retransmit is at most the initial timeout away.
+
+		assert(rtrx_in_usec(a.conn) <= START_RTO);
+	} else {
+		/* Both are reachable again, but nothing gets through until the node key is
+		   renegotiated: the retransmits at the reachable transition are lost. */
+
+		utcp_offline(b.utcp, false);
+		utcp_offline(a.utcp, false);
+		step(&a, &b);
+
+		/* The handshake completes. B retransmits its own byte, and that duplicate
+		   reaches A right after A's handshake completion, before A's next
+		   utcp_timeout(). */
+
+		b_away = false;
+		utcp_reset_timers(b.utcp);
+		utcp_timeout(b.utcp);
+		assert(a.head != a.tail);
+
+		clock_gettime(TEST_CLOCK, &returned);
+		utcp_reset_timers(a.utcp);
+
+		// The backoff is reset.
+
+		assert(a.conn->rto <= START_RTO);
+	}
 
 	deliver(&a);
 	pump(&a, &b);
 
 	while(b.nreceived < 6 && usec_since(&returned) < GIVE_UP_USEC) {
-		usleep(STEP_USEC);
 		step(&a, &b);
+
+		if(b.nreceived < 6) {
+			usleep(STEP_USEC);
+		}
 	}
 
 	long usec = usec_since(&returned);
-	fprintf(stderr, "A's outstanding data reached B %ld ms after B was back\n", usec / 1000);
+	fprintf(stderr, "%s: A's outstanding data reached B %ld ms after B was back\n", new_key ? "new key" : "reachable", usec / 1000);
 
 	assert(b.nreceived == 6);
 	assert(memcmp(b.received, "outage", 6) == 0);
@@ -225,5 +263,10 @@ int main(void) {
 
 	utcp_exit(a.utcp);
 	utcp_exit(b.utcp);
+}
+
+int main(void) {
+	scenario(false);
+	scenario(true);
 	return 0;
 }
